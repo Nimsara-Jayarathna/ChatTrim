@@ -7,29 +7,48 @@
     throw new Error("ChatTrim constants must be loaded before storage module.");
   }
 
-  const { DEFAULT_SETTINGS, MODES, STORAGE_AREA, STORAGE_KEYS } = constants;
+  const {
+    DEFAULT_SETTINGS,
+    MODES,
+    THEMES,
+    WIDGET_POSITIONS,
+    STORAGE_AREA,
+    STORAGE_KEYS
+  } = constants;
 
   function getStorageArea() {
-    const area = chrome.storage[STORAGE_AREA];
-    return area || chrome.storage.local;
+    return chrome.storage[STORAGE_AREA] || chrome.storage.local;
   }
 
   function sanitizeSettings(input = {}) {
-    const settings = {
-      enabled: typeof input.enabled === "boolean" ? input.enabled : DEFAULT_SETTINGS.enabled,
-      trimMode: Object.values(MODES).includes(input.trimMode) ? input.trimMode : DEFAULT_SETTINGS.trimMode,
-      keepLastN: root.ChatTrim.clampKeepLastN(input.keepLastN),
-      debug: typeof input.debug === "boolean" ? input.debug : DEFAULT_SETTINGS.debug,
-      overlayEnabled:
-        typeof input.overlayEnabled === "boolean"
-          ? input.overlayEnabled
-          : DEFAULT_SETTINGS.overlayEnabled
-    };
+    const keepLastN = root.ChatTrim.clampKeepLastN(input.keepLastN);
+    const trimThreshold = root.ChatTrim.clampTrimThreshold(input.trimThreshold);
 
-    return settings;
+    return {
+      enabled: typeof input.enabled === "boolean" ? input.enabled : DEFAULT_SETTINGS.enabled,
+      autoRun: typeof input.autoRun === "boolean" ? input.autoRun : DEFAULT_SETTINGS.autoRun,
+      widgetEnabled:
+        typeof input.widgetEnabled === "boolean"
+          ? input.widgetEnabled
+          : DEFAULT_SETTINGS.widgetEnabled,
+      widgetCompact:
+        typeof input.widgetCompact === "boolean"
+          ? input.widgetCompact
+          : DEFAULT_SETTINGS.widgetCompact,
+      widgetPosition: Object.values(WIDGET_POSITIONS).includes(input.widgetPosition)
+        ? input.widgetPosition
+        : DEFAULT_SETTINGS.widgetPosition,
+      trimMode: Object.values(MODES).includes(input.trimMode)
+        ? input.trimMode
+        : DEFAULT_SETTINGS.trimMode,
+      keepLastN,
+      trimThreshold: Math.max(keepLastN, trimThreshold),
+      debug: typeof input.debug === "boolean" ? input.debug : DEFAULT_SETTINGS.debug,
+      theme: Object.values(THEMES).includes(input.theme) ? input.theme : DEFAULT_SETTINGS.theme
+    };
   }
 
-  function getFromStorage(keys) {
+  function getRaw(keys) {
     return new Promise((resolve, reject) => {
       getStorageArea().get(keys, (result) => {
         if (chrome.runtime.lastError) {
@@ -41,9 +60,9 @@
     });
   }
 
-  function setInStorage(values) {
+  function setRaw(data) {
     return new Promise((resolve, reject) => {
-      getStorageArea().set(values, () => {
+      getStorageArea().set(data, () => {
         if (chrome.runtime.lastError) {
           reject(new Error(chrome.runtime.lastError.message));
           return;
@@ -54,15 +73,15 @@
   }
 
   async function getSettings() {
-    const stored = await getFromStorage(STORAGE_KEYS);
-    return sanitizeSettings({ ...DEFAULT_SETTINGS, ...stored });
+    const raw = await getRaw(STORAGE_KEYS);
+    return sanitizeSettings({ ...DEFAULT_SETTINGS, ...raw });
   }
 
   async function setSettings(partialSettings) {
     const current = await getSettings();
-    const next = sanitizeSettings({ ...current, ...partialSettings });
-    await setInStorage(next);
-    return next;
+    const merged = sanitizeSettings({ ...current, ...partialSettings });
+    await setRaw(merged);
+    return merged;
   }
 
   function onSettingsChanged(callback) {
@@ -75,22 +94,17 @@
         return;
       }
 
-      const changedKeys = Object.keys(changes || {});
-      if (!changedKeys.some((key) => STORAGE_KEYS.includes(key))) {
+      if (!Object.keys(changes || {}).some((key) => STORAGE_KEYS.includes(key))) {
         return;
       }
 
       getSettings()
-        .then((settings) => callback(settings))
-        .catch(() => {
-          callback({ ...DEFAULT_SETTINGS });
-        });
+        .then(callback)
+        .catch(() => callback({ ...DEFAULT_SETTINGS }));
     };
 
     chrome.storage.onChanged.addListener(listener);
-    return () => {
-      chrome.storage.onChanged.removeListener(listener);
-    };
+    return () => chrome.storage.onChanged.removeListener(listener);
   }
 
   root.ChatTrim.Storage = {

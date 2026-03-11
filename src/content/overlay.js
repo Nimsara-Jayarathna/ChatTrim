@@ -7,153 +7,163 @@
     throw new Error("ChatTrim constants must be loaded before overlay module.");
   }
 
-  class OverlayControl {
+  class WidgetOverlay {
     constructor({ onTrim, onRestore, onTogglePause, logger } = {}) {
       this.onTrim = typeof onTrim === "function" ? onTrim : () => {};
       this.onRestore = typeof onRestore === "function" ? onRestore : () => {};
       this.onTogglePause = typeof onTogglePause === "function" ? onTogglePause : () => {};
-      this.logger = typeof logger === "function" ? logger : () => {};
+      this.logger = logger || { log: () => {} };
 
       this.root = null;
-      this.statusNode = null;
+      this.badge = null;
+      this.stats = null;
       this.pauseButton = null;
+
       this.state = {
         enabled: true,
         paused: false,
-        mode: Constants.MODES.COLLAPSE,
-        keepLastN: Constants.DEFAULT_SETTINGS.keepLastN
+        streaming: false,
+        mode: Constants.MODES.GROUPED,
+        widgetCompact: false,
+        widgetPosition: Constants.WIDGET_POSITIONS.BOTTOM_RIGHT,
+        themeClass: Constants.CLASS_THEME_LIGHT,
+        stats: {
+          totalMessages: 0,
+          visibleMessages: 0,
+          hiddenMessages: 0
+        }
       };
-
-      this.dragState = null;
-      this._boundDragMove = this._onDragMove.bind(this);
-      this._boundDragEnd = this._onDragEnd.bind(this);
     }
 
     mount() {
-      if (this.root || document.getElementById(Constants.OVERLAY_ID)) {
-        this.root = document.getElementById(Constants.OVERLAY_ID);
+      if (this.root && this.root.isConnected) {
         return;
       }
 
-      const panel = document.createElement("div");
-      panel.id = Constants.OVERLAY_ID;
-      panel.className = "ct-overlay";
-      panel.style.zIndex = String(Constants.OVERLAY_Z_INDEX);
+      const existing = document.querySelector(`[${Constants.ATTR_WIDGET_ROOT}="1"]`);
+      if (existing) {
+        existing.remove();
+      }
 
-      panel.innerHTML = [
-        '<div class="ct-overlay__header" data-drag-handle="1">DOM Trimmer</div>',
-        '<div class="ct-overlay__status"></div>',
-        '<div class="ct-overlay__actions">',
+      const rootEl = document.createElement("section");
+      rootEl.className = Constants.CLASS_WIDGET;
+      rootEl.setAttribute(Constants.ATTR_WIDGET_ROOT, "1");
+
+      rootEl.innerHTML = [
+        '<div class="ct-widget__top">',
+        '<div class="ct-widget__label">DOM Trimmer</div>',
+        `<span class="${Constants.CLASS_WIDGET_BADGE}">Active</span>`,
+        "</div>",
+        '<div class="ct-widget__stats">',
+        '<div><span>Total</span><strong data-stat="total">0</strong></div>',
+        '<div><span>Visible</span><strong data-stat="visible">0</strong></div>',
+        '<div><span>Hidden</span><strong data-stat="hidden">0</strong></div>',
+        "</div>",
+        '<div class="ct-widget__meta" data-role="meta"></div>',
+        '<div class="ct-widget__actions">',
         '<button type="button" data-action="trim">Trim now</button>',
         '<button type="button" data-action="restore">Restore</button>',
         '<button type="button" data-action="pause">Pause</button>',
         "</div>"
       ].join("");
 
-      this.root = panel;
-      this.statusNode = panel.querySelector(".ct-overlay__status");
-      this.pauseButton = panel.querySelector('[data-action="pause"]');
+      rootEl.querySelector('[data-action="trim"]').addEventListener("click", () => this.onTrim());
+      rootEl.querySelector('[data-action="restore"]').addEventListener("click", () => this.onRestore());
+      rootEl.querySelector('[data-action="pause"]').addEventListener("click", () => this.onTogglePause());
 
-      panel.querySelector('[data-action="trim"]').addEventListener("click", () => {
-        this.onTrim();
-      });
+      document.body.appendChild(rootEl);
 
-      panel.querySelector('[data-action="restore"]').addEventListener("click", () => {
-        this.onRestore();
-      });
+      this.root = rootEl;
+      this.badge = rootEl.querySelector(`.${Constants.CLASS_WIDGET_BADGE}`);
+      this.pauseButton = rootEl.querySelector('[data-action="pause"]');
+      this.stats = {
+        total: rootEl.querySelector('[data-stat="total"]'),
+        visible: rootEl.querySelector('[data-stat="visible"]'),
+        hidden: rootEl.querySelector('[data-stat="hidden"]')
+      };
 
-      this.pauseButton.addEventListener("click", () => {
-        this.onTogglePause();
-      });
-
-      const handle = panel.querySelector('[data-drag-handle="1"]');
-      handle.addEventListener("pointerdown", (event) => this._onDragStart(event));
-
-      document.body.appendChild(panel);
-      this.setState(this.state);
-      this.logger("overlay mounted");
+      this.update(this.state);
+      this.logger.log("widget mounted");
     }
 
     unmount() {
       if (!this.root) {
         return;
       }
-
       this.root.remove();
       this.root = null;
-      this.statusNode = null;
+      this.badge = null;
       this.pauseButton = null;
-      this._onDragEnd();
-      this.logger("overlay unmounted");
+      this.stats = null;
+      this.logger.log("widget unmounted");
     }
 
-    setState(partialState = {}) {
-      this.state = { ...this.state, ...partialState };
+    update(nextState = {}) {
+      this.state = {
+        ...this.state,
+        ...nextState,
+        stats: {
+          ...this.state.stats,
+          ...(nextState.stats || {})
+        }
+      };
 
-      if (!this.root || !this.statusNode || !this.pauseButton) {
-        return;
-      }
-
-      const enabledText = this.state.enabled ? "Enabled" : "Disabled";
-      const pauseText = this.state.paused ? "Paused" : "Active";
-      this.statusNode.textContent = `${enabledText} | ${pauseText} | ${this.state.mode} | keep ${this.state.keepLastN}`;
-
-      this.pauseButton.textContent = this.state.paused ? "Resume" : "Pause";
-
-      const shouldDisableActions = !this.state.enabled;
-      const trimButton = this.root.querySelector('[data-action="trim"]');
-      const restoreButton = this.root.querySelector('[data-action="restore"]');
-      trimButton.disabled = shouldDisableActions;
-      restoreButton.disabled = shouldDisableActions;
-      this.pauseButton.disabled = shouldDisableActions;
-    }
-
-    _onDragStart(event) {
       if (!this.root) {
         return;
       }
 
-      event.preventDefault();
+      this._applyTheme();
+      this._applyPosition();
+      this._applyCompact();
 
-      const rect = this.root.getBoundingClientRect();
-      this.dragState = {
-        pointerId: event.pointerId,
-        offsetX: event.clientX - rect.left,
-        offsetY: event.clientY - rect.top
-      };
+      const statusLabel = this.state.streaming
+        ? "Streaming"
+        : this.state.paused
+          ? "Paused"
+          : this.state.enabled
+            ? "Active"
+            : "Disabled";
 
-      this.root.style.right = "auto";
-      this.root.style.bottom = "auto";
-      this.root.style.left = `${rect.left}px`;
-      this.root.style.top = `${rect.top}px`;
+      this.badge.textContent = statusLabel;
+      this.badge.setAttribute("data-state", statusLabel.toLowerCase());
 
-      window.addEventListener("pointermove", this._boundDragMove);
-      window.addEventListener("pointerup", this._boundDragEnd);
-      window.addEventListener("pointercancel", this._boundDragEnd);
+      this.stats.total.textContent = String(this.state.stats.totalMessages || 0);
+      this.stats.visible.textContent = String(this.state.stats.visibleMessages || 0);
+      this.stats.hidden.textContent = String(this.state.stats.hiddenMessages || 0);
+
+      this.pauseButton.textContent = this.state.paused ? "Resume" : "Pause";
+
+      const shouldDisableActions = !this.state.enabled;
+      this.root.querySelector('[data-action="trim"]').disabled = shouldDisableActions;
+      this.root.querySelector('[data-action="restore"]').disabled = shouldDisableActions;
+      this.pauseButton.disabled = shouldDisableActions;
+
+      const meta = this.root.querySelector('[data-role="meta"]');
+      meta.textContent = `${this.state.mode} | keep ${this.state.stats.keepLastN || 0}`;
     }
 
-    _onDragMove(event) {
-      if (!this.root || !this.dragState) {
-        return;
+    _applyTheme() {
+      this.root.classList.remove(Constants.CLASS_THEME_DARK, Constants.CLASS_THEME_LIGHT);
+      this.root.classList.add(this.state.themeClass || Constants.CLASS_THEME_LIGHT);
+    }
+
+    _applyPosition() {
+      this.root.classList.remove(Constants.CLASS_WIDGET_POS_LEFT, Constants.CLASS_WIDGET_POS_RIGHT);
+      if (this.state.widgetPosition === Constants.WIDGET_POSITIONS.BOTTOM_LEFT) {
+        this.root.classList.add(Constants.CLASS_WIDGET_POS_LEFT);
+      } else {
+        this.root.classList.add(Constants.CLASS_WIDGET_POS_RIGHT);
       }
-
-      const maxX = Math.max(8, window.innerWidth - this.root.offsetWidth - 8);
-      const maxY = Math.max(8, window.innerHeight - this.root.offsetHeight - 8);
-
-      const x = Math.min(maxX, Math.max(8, event.clientX - this.dragState.offsetX));
-      const y = Math.min(maxY, Math.max(8, event.clientY - this.dragState.offsetY));
-
-      this.root.style.left = `${x}px`;
-      this.root.style.top = `${y}px`;
     }
 
-    _onDragEnd() {
-      this.dragState = null;
-      window.removeEventListener("pointermove", this._boundDragMove);
-      window.removeEventListener("pointerup", this._boundDragEnd);
-      window.removeEventListener("pointercancel", this._boundDragEnd);
+    _applyCompact() {
+      if (this.state.widgetCompact) {
+        this.root.classList.add(Constants.CLASS_WIDGET_COMPACT);
+      } else {
+        this.root.classList.remove(Constants.CLASS_WIDGET_COMPACT);
+      }
     }
   }
 
-  root.ChatTrim.OverlayControl = OverlayControl;
+  root.ChatTrim.WidgetOverlay = WidgetOverlay;
 })();

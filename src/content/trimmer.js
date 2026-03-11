@@ -2,300 +2,543 @@
   const root = typeof globalThis !== "undefined" ? globalThis : window;
   root.ChatTrim = root.ChatTrim || {};
 
-  const { Constants, DomUtils } = root.ChatTrim;
-  if (!Constants || !DomUtils) {
-    throw new Error("ChatTrim constants and DOM utils must be loaded before trimmer module.");
+  const { Constants, DomUtils, GroupedBlock } = root.ChatTrim;
+  if (!Constants || !DomUtils || !GroupedBlock) {
+    throw new Error("ChatTrim constants, dom-utils, and grouped-block modules are required.");
   }
 
   class DomTrimmer {
-    constructor({ logger } = {}) {
-      this.logger = typeof logger === "function" ? logger : () => {};
+    constructor({ logger, getStreamingStatus } = {}) {
+      this.logger = logger || { log: () => {}, warn: () => {} };
+      this.getStreamingStatus =
+        typeof getStreamingStatus === "function"
+          ? getStreamingStatus
+          : () => ({ active: false, reason: "idle" });
+
       this.settings = { ...Constants.DEFAULT_SETTINGS };
-      this.removedCache = new Map();
       this.nodeIdCounter = 1;
-      this.lastTrimResult = {
+      this.expandedExtraCount = 0;
+      this.manualExpandedAll = false;
+
+      this.removedRecords = [];
+      this.lastStats = this._emptyStats();
+      this.lastResult = {
         reason: "never-ran",
         trimmed: 0,
-        mode: this.settings.trimMode,
-        timestamp: null,
-        skipped: false
+        skipped: true,
+        details: "not-initialized",
+        timestamp: null
       };
+
+      this.groupedBlock = new GroupedBlock({
+        logger: this.logger,
+        onExpandAll: () => this.expandAllGrouped(),
+        onExpandMore: () => this.expandMore(10),
+        onRestoreAll: () => this.restoreOriginalView()
+      });
     }
 
     updateSettings(nextSettings = {}) {
-      const previousMode = this.settings.trimMode;
+      const previous = this.settings;
       this.settings = { ...this.settings, ...nextSettings };
 
-      if (previousMode !== this.settings.trimMode) {
+      const requiresReset =
+        previous.trimMode !== this.settings.trimMode ||
+        previous.keepLastN !== this.settings.keepLastN ||
+        previous.trimThreshold !== this.settings.trimThreshold;
+
+      const themeClass = DomUtils.resolveThemeClass(this.settings.theme);
+      this.groupedBlock.setTheme(themeClass);
+
+      if (requiresReset) {
+        this.resetExpansion();
         this.restoreAll({ includeRemoved: true, silent: true });
       }
     }
 
-    isStreamingActive() {
-      return DomUtils.isStreamingActive();
+    resetExpansion() {
+      this.expandedExtraCount = 0;
+      this.manualExpandedAll = false;
     }
 
-    trimNow({ reason = "manual", allowDuringStreaming = false } = {}) {
-      if (!this.settings.enabled) {
-        return this._setTrimResult({ reason, trimmed: 0, skipped: true, details: "disabled" });
+    expandMore(step = 10) {
+      if (this.settings.trimMode === Constants.MODES.REMOVE) {
+        const restored = this.restoreRecentRemoved(step);
+        this.lastStats = this._computeStats();
+        if (this.removedRecords.length > 0) {
+          this._refreshGroupedBlockForRemove();
+        } else {
+          this.groupedBlock.unmount();
+        }
+        return restored;
       }
 
-      if (this.isStreamingActive() && !allowDuringStreaming) {
-        return this._setTrimResult({ reason, trimmed: 0, skipped: true, details: "streaming" });
+      this.expandedExtraCount += Math.max(1, step);
+      this.manualExpandedAll = false;
+      return this.trimNow({ reason: "expand-more", force: true });
+    }
+
+    expandAllGrouped() {
+      this.manualExpandedAll = true;
+      this.expandedExtraCount = 0;
+      return this.restoreAll({ includeRemoved: false });
+    }
+
+    restoreOriginalView() {
+      this.manualExpandedAll = true;
+      this.expandedExtraCount = 0;
+      return this.restoreAll({ includeRemoved: true });
+    }
+
+    trimNow({
+      reason = "auto",
+      force = false,
+      resetManualExpand = false,
+      allowDuringStreaming = false
+    } = {}) {
+      if (resetManualExpand) {
+        this.resetExpansion();
+      }
+
+      const streaming = this.getStreamingStatus();
+      // Streaming detection is heuristic; safest behavior is to skip trimming until output settles.
+      if (streaming.active && !allowDuringStreaming) {
+        return this._finalizeResult({
+          reason,
+          trimmed: 0,
+          skipped: true,
+          details: `streaming:${streaming.reason}`
+        });
+      }
+
+      if (this.manualExpandedAll && !force) {
+        return this._finalizeResult({
+          reason,
+          trimmed: 0,
+          skipped: true,
+          details: "manually-expanded"
+        });
       }
 
       const messageNodes = DomUtils.findMessageNodes();
-      if (!messageNodes.length) {
-        return this._setTrimResult({ reason, trimmed: 0, skipped: true, details: "no-messages" });
+      const totalMessages = messageNodes.length + this.removedRecords.length;
+
+      if (totalMessages === 0) {
+        this.groupedBlock.unmount();
+        this.lastStats = this._computeStats();
+        return this._finalizeResult({
+          reason,
+          trimmed: 0,
+          skipped: true,
+          details: "no-messages"
+        });
       }
 
       const keepLastN = root.ChatTrim.clampKeepLastN(this.settings.keepLastN);
-      const cutoff = Math.max(0, messageNodes.length - keepLastN);
+      const threshold = Math.max(keepLastN, root.ChatTrim.clampTrimThreshold(this.settings.trimThreshold));
 
-      if (cutoff <= 0) {
-        return this._setTrimResult({ reason, trimmed: 0, skipped: true, details: "below-threshold" });
+      if (totalMessages <= threshold) {
+        this.restoreAll({ includeRemoved: true, silent: true });
+        this.lastStats = this._computeStats();
+        return this._finalizeResult({
+          reason,
+          trimmed: 0,
+          skipped: true,
+          details: "below-threshold"
+        });
       }
 
-      const candidates = messageNodes.slice(0, cutoff).filter((node) => this._shouldTrimNode(node));
+      let trimBudget = messageNodes.length - keepLastN;
+      if (this.settings.trimMode === Constants.MODES.GROUPED) {
+        trimBudget -= this.expandedExtraCount;
+      }
+
+      trimBudget = Math.max(0, trimBudget);
+      if (trimBudget === 0) {
+        this._cleanupModeArtifacts(this.settings.trimMode);
+        this.lastStats = this._computeStats();
+        return this._finalizeResult({
+          reason,
+          trimmed: 0,
+          skipped: true,
+          details: "nothing-to-trim"
+        });
+      }
+
+      const candidates = messageNodes
+        .slice(0, trimBudget)
+        .filter((node) => this._canTrimNode(node));
+
       let trimmed = 0;
-
-      for (const node of candidates) {
-        if (this.settings.trimMode === Constants.MODES.COLLAPSE) {
-          trimmed += this._collapseNode(node) ? 1 : 0;
-          continue;
-        }
-
-        if (this.settings.trimMode === Constants.MODES.HIDE) {
-          trimmed += this._hideNode(node) ? 1 : 0;
-          continue;
-        }
-
-        if (this.settings.trimMode === Constants.MODES.REMOVE) {
-          trimmed += this._removeNode(node) ? 1 : 0;
-        }
+      if (this.settings.trimMode === Constants.MODES.GROUPED) {
+        trimmed = this._applyGroupedMode(candidates, totalMessages, keepLastN);
+      } else if (this.settings.trimMode === Constants.MODES.HIDE) {
+        trimmed = this._applyHideMode(candidates);
+      } else {
+        trimmed = this._applyRemoveMode(candidates, totalMessages, keepLastN);
       }
 
-      return this._setTrimResult({ reason, trimmed, skipped: false, details: "ok" });
+      this.lastStats = this._computeStats();
+      return this._finalizeResult({
+        reason,
+        trimmed,
+        skipped: false,
+        details: "ok"
+      });
     }
 
-    restoreNode(node) {
-      if (!(node instanceof Element)) {
-        return false;
+    restoreRecentRemoved(count = 10) {
+      const amount = Math.max(1, Number.parseInt(count, 10) || 1);
+      if (this.removedRecords.length === 0) {
+        return 0;
       }
 
-      const state = node.getAttribute(Constants.ATTR_STATE);
-      if (state === Constants.STATE_COLLAPSED) {
-        node.classList.remove(Constants.CLASS_COLLAPSED);
-        node.removeAttribute(Constants.ATTR_STATE);
-
-        const placeholders = node.querySelectorAll(`[${Constants.ATTR_PLACEHOLDER}="1"]`);
-        placeholders.forEach((el) => el.remove());
-        return true;
-      }
-
-      if (state === Constants.STATE_HIDDEN) {
-        node.classList.remove(Constants.CLASS_HIDDEN);
-        node.removeAttribute(Constants.ATTR_STATE);
-        return true;
-      }
-
-      return false;
+      const start = Math.max(0, this.removedRecords.length - amount);
+      const subset = this.removedRecords.splice(start, amount);
+      this._reinsertRemovedSubset(subset);
+      return subset.length;
     }
 
     restoreAll({ includeRemoved = true, silent = false } = {}) {
-      const trimmedNodes = Array.from(document.querySelectorAll(`[${Constants.ATTR_STATE}]`));
-      let restored = 0;
+      const groupedNodes = Array.from(
+        document.querySelectorAll(`[${Constants.ATTR_STATE}="${Constants.STATE_GROUPED}"]`)
+      );
+      const hiddenNodes = Array.from(
+        document.querySelectorAll(`[${Constants.ATTR_STATE}="${Constants.STATE_HIDDEN}"]`)
+      );
 
-      for (const node of trimmedNodes) {
-        restored += this.restoreNode(node) ? 1 : 0;
+      for (const node of [...groupedNodes, ...hiddenNodes]) {
+        this._clearNodeState(node);
       }
 
       let removedRestored = 0;
-      let removedMissing = 0;
-
-      if (includeRemoved) {
-        for (const [id, entry] of this.removedCache.entries()) {
-          const { node, placeholder, parent } = entry;
-
-          if (placeholder && placeholder.parentNode) {
-            placeholder.parentNode.replaceChild(node, placeholder);
-            removedRestored += 1;
-          } else if (parent && parent.isConnected) {
-            parent.appendChild(node);
-            removedRestored += 1;
-          } else {
-            removedMissing += 1;
-          }
-
-          this.removedCache.delete(id);
-        }
+      if (includeRemoved && this.removedRecords.length > 0) {
+        removedRestored = this.removedRecords.length;
+        this._reinsertRemovedSubset(this.removedRecords);
+        this.removedRecords = [];
       }
 
-      const result = {
-        restored: restored + removedRestored,
-        removedRestored,
-        removedMissing
-      };
+      this.groupedBlock.unmount();
+      this.lastStats = this._computeStats();
 
       if (!silent) {
-        this.logger("restoreAll", result);
+        this.logger.log("restored", {
+          grouped: groupedNodes.length,
+          hidden: hiddenNodes.length,
+          removed: removedRestored
+        });
       }
 
-      return result;
+      return {
+        restored: groupedNodes.length + hiddenNodes.length + removedRestored,
+        removedRestored
+      };
     }
 
     clearRemovedCache() {
-      this.removedCache.clear();
+      this.removedRecords = [];
+      this.groupedBlock.unmount();
+      this.lastStats = this._computeStats();
+    }
+
+    getStats() {
+      return { ...this.lastStats };
     }
 
     getStatus() {
       return {
-        lastTrimResult: { ...this.lastTrimResult },
-        removedCacheSize: this.removedCache.size
+        stats: this.getStats(),
+        lastResult: { ...this.lastResult },
+        manualExpandedAll: this.manualExpandedAll,
+        expandedExtraCount: this.expandedExtraCount,
+        removedCacheSize: this.removedRecords.length
       };
     }
 
-    _setTrimResult({ reason, trimmed, skipped, details }) {
-      this.lastTrimResult = {
-        reason,
-        trimmed,
-        mode: this.settings.trimMode,
-        skipped,
-        details,
-        timestamp: Date.now()
-      };
+    _applyGroupedMode(candidates, totalMessages, keepLastN) {
+      const candidateSet = new Set(candidates);
+      const groupedNodes = Array.from(
+        document.querySelectorAll(`[${Constants.ATTR_STATE}="${Constants.STATE_GROUPED}"]`)
+      );
 
-      this.logger("trimNow", this.lastTrimResult);
-      return { ...this.lastTrimResult };
+      for (const node of groupedNodes) {
+        if (!candidateSet.has(node)) {
+          this._clearNodeState(node);
+        }
+      }
+
+      this._restoreAllHiddenModeNodes();
+
+      for (const node of candidates) {
+        this._setNodeState(node, Constants.STATE_GROUPED, Constants.CLASS_GROUPED_HIDDEN);
+      }
+
+      if (candidates.length > 0) {
+        const firstHidden = candidates[0];
+        this.groupedBlock.mount(firstHidden, {
+          hiddenCount: candidates.length,
+          keepLastN,
+          totalMessages,
+          mode: Constants.MODES.GROUPED
+        });
+      } else {
+        this.groupedBlock.unmount();
+      }
+
+      return candidates.length;
     }
 
-    _shouldTrimNode(node) {
-      if (!DomUtils.isSafeToTrimNode(node)) {
+    _applyHideMode(candidates) {
+      this.groupedBlock.unmount();
+      this._restoreAllGroupedModeNodes();
+
+      const candidateSet = new Set(candidates);
+      const hiddenNodes = Array.from(
+        document.querySelectorAll(`[${Constants.ATTR_STATE}="${Constants.STATE_HIDDEN}"]`)
+      );
+
+      for (const node of hiddenNodes) {
+        if (!candidateSet.has(node)) {
+          this._clearNodeState(node);
+        }
+      }
+
+      for (const node of candidates) {
+        this._setNodeState(node, Constants.STATE_HIDDEN, Constants.CLASS_HIDDEN);
+      }
+
+      return candidates.length;
+    }
+
+    _applyRemoveMode(candidates, totalMessages, keepLastN) {
+      this._restoreAllGroupedModeNodes();
+      this._restoreAllHiddenModeNodes();
+
+      const removedIds = new Set(this.removedRecords.map((record) => record.id));
+      let trimmed = 0;
+
+      if (candidates.length > 0 && !this.groupedBlock.element?.isConnected) {
+        this.groupedBlock.mount(candidates[0], {
+          hiddenCount: this.removedRecords.length + candidates.length,
+          keepLastN,
+          totalMessages,
+          mode: Constants.MODES.REMOVE
+        });
+      }
+
+      for (const node of candidates) {
+        const id = this._ensureNodeId(node);
+        if (removedIds.has(id)) {
+          continue;
+        }
+
+        const parent = node.parentNode;
+        if (!(parent instanceof Element)) {
+          continue;
+        }
+
+        const nextSibling = node.nextSibling;
+        parent.removeChild(node);
+        this.removedRecords.push({ id, node, parent, nextSibling });
+        removedIds.add(id);
+        trimmed += 1;
+      }
+
+      if (this.removedRecords.length === 0) {
+        this.groupedBlock.unmount();
+      } else {
+        this._refreshGroupedBlockForRemove(totalMessages, keepLastN);
+      }
+
+      return trimmed;
+    }
+
+    _refreshGroupedBlockForRemove(totalMessages, keepLastN) {
+      const currentMessages = DomUtils.findMessageNodes();
+      const anchor = currentMessages[0] || DomUtils.getMainRoot()?.firstElementChild;
+      if (!anchor) {
+        return;
+      }
+
+      this.groupedBlock.mount(anchor, {
+        hiddenCount: this.removedRecords.length,
+        keepLastN: keepLastN || this.settings.keepLastN,
+        totalMessages: totalMessages || currentMessages.length + this.removedRecords.length,
+        mode: Constants.MODES.REMOVE
+      });
+    }
+
+    _reinsertRemovedSubset(records) {
+      if (!Array.isArray(records) || records.length === 0) {
+        return;
+      }
+
+      const blockEl = this.groupedBlock.element && this.groupedBlock.element.isConnected
+        ? this.groupedBlock.element
+        : null;
+
+      const groupedByParent = new Map();
+      for (const record of records) {
+        if (!record || !(record.parent instanceof Element)) {
+          continue;
+        }
+
+        if (!groupedByParent.has(record.parent)) {
+          groupedByParent.set(record.parent, []);
+        }
+        groupedByParent.get(record.parent).push(record);
+      }
+
+      for (const [parent, parentRecords] of groupedByParent.entries()) {
+        let fallbackRef = blockEl && blockEl.parentNode === parent ? blockEl.nextSibling : null;
+
+        for (const record of parentRecords) {
+          if (!(record.node instanceof Element) || !parent.isConnected) {
+            continue;
+          }
+
+          const preferredRef =
+            record.nextSibling && record.nextSibling.parentNode === parent
+              ? record.nextSibling
+              : null;
+          const refNode = preferredRef || fallbackRef;
+          parent.insertBefore(record.node, refNode);
+
+          if (!preferredRef) {
+            fallbackRef = record.node.nextSibling;
+          }
+        }
+      }
+    }
+
+    _setNodeState(node, state, className) {
+      if (!(node instanceof Element)) {
+        return;
+      }
+
+      node.setAttribute(Constants.ATTR_STATE, state);
+      if (state !== Constants.STATE_GROUPED) {
+        node.classList.remove(Constants.CLASS_GROUPED_HIDDEN);
+      }
+      if (state !== Constants.STATE_HIDDEN) {
+        node.classList.remove(Constants.CLASS_HIDDEN);
+      }
+      node.classList.add(className);
+      this._ensureNodeId(node);
+    }
+
+    _clearNodeState(node) {
+      if (!(node instanceof Element)) {
+        return;
+      }
+
+      node.removeAttribute(Constants.ATTR_STATE);
+      node.classList.remove(Constants.CLASS_GROUPED_HIDDEN, Constants.CLASS_HIDDEN);
+    }
+
+    _restoreAllGroupedModeNodes() {
+      const nodes = Array.from(
+        document.querySelectorAll(`[${Constants.ATTR_STATE}="${Constants.STATE_GROUPED}"]`)
+      );
+      for (const node of nodes) {
+        this._clearNodeState(node);
+      }
+    }
+
+    _restoreAllHiddenModeNodes() {
+      const nodes = Array.from(
+        document.querySelectorAll(`[${Constants.ATTR_STATE}="${Constants.STATE_HIDDEN}"]`)
+      );
+      for (const node of nodes) {
+        this._clearNodeState(node);
+      }
+    }
+
+    _cleanupModeArtifacts(activeMode) {
+      if (activeMode !== Constants.MODES.GROUPED && activeMode !== Constants.MODES.REMOVE) {
+        this.groupedBlock.unmount();
+      }
+
+      if (activeMode !== Constants.MODES.GROUPED) {
+        this._restoreAllGroupedModeNodes();
+      }
+
+      if (activeMode !== Constants.MODES.HIDE) {
+        this._restoreAllHiddenModeNodes();
+      }
+    }
+
+    _canTrimNode(node) {
+      if (!(node instanceof Element)) {
         return false;
       }
 
-      const state = node.getAttribute(Constants.ATTR_STATE);
-      if (state === Constants.STATE_COLLAPSED && this.settings.trimMode === Constants.MODES.COLLAPSE) {
+      if (node.contains(document.activeElement)) {
         return false;
       }
 
-      if (state === Constants.STATE_HIDDEN && this.settings.trimMode === Constants.MODES.HIDE) {
+      if (node.querySelector("textarea, input, [contenteditable='true']")) {
         return false;
-      }
-
-      if (state && this.settings.trimMode !== Constants.MODES.REMOVE) {
-        this.restoreNode(node);
       }
 
       return true;
     }
 
     _ensureNodeId(node) {
-      let nodeId = node.getAttribute(Constants.ATTR_NODE_ID);
-      if (!nodeId) {
-        nodeId = `node-${this.nodeIdCounter++}`;
-        node.setAttribute(Constants.ATTR_NODE_ID, nodeId);
+      let id = node.getAttribute(Constants.ATTR_NODE_ID);
+      if (!id) {
+        id = `ct-node-${this.nodeIdCounter++}`;
+        node.setAttribute(Constants.ATTR_NODE_ID, id);
       }
-      return nodeId;
+      return id;
     }
 
-    _collapseNode(node) {
-      if (!(node instanceof Element)) {
-        return false;
-      }
+    _computeStats() {
+      const currentMessages = DomUtils.findMessageNodes();
+      const groupedCount = document.querySelectorAll(
+        `[${Constants.ATTR_STATE}="${Constants.STATE_GROUPED}"]`
+      ).length;
+      const hiddenCount = document.querySelectorAll(
+        `[${Constants.ATTR_STATE}="${Constants.STATE_HIDDEN}"]`
+      ).length;
 
-      const state = node.getAttribute(Constants.ATTR_STATE);
-      if (state === Constants.STATE_COLLAPSED) {
-        return false;
-      }
+      const removedCount = this.removedRecords.length;
+      const total = currentMessages.length + removedCount;
+      const hidden = groupedCount + hiddenCount + removedCount;
+      const visible = Math.max(0, total - hidden);
 
-      if (state === Constants.STATE_HIDDEN) {
-        this.restoreNode(node);
-      }
-
-      node.classList.add(Constants.CLASS_COLLAPSED);
-      node.setAttribute(Constants.ATTR_STATE, Constants.STATE_COLLAPSED);
-      this._ensureNodeId(node);
-
-      const existingPlaceholder = node.querySelector(
-        `:scope > [${Constants.ATTR_PLACEHOLDER}="1"], [${Constants.ATTR_PLACEHOLDER}="1"]`
-      );
-      if (existingPlaceholder) {
-        return true;
-      }
-
-      const placeholder = document.createElement("div");
-      placeholder.className = Constants.CLASS_PLACEHOLDER;
-      placeholder.setAttribute(Constants.ATTR_PLACEHOLDER, "1");
-      placeholder.innerHTML = [
-        '<span class="ct-placeholder-text">Older message hidden by ChatGPT DOM Trimmer</span>',
-        `<button type="button" class="${Constants.CLASS_INLINE_EXPAND}">Expand</button>`
-      ].join("");
-
-      const expandButton = placeholder.querySelector(`.${Constants.CLASS_INLINE_EXPAND}`);
-      if (expandButton) {
-        expandButton.addEventListener("click", (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          this.restoreNode(node);
-        });
-      }
-
-      node.appendChild(placeholder);
-      return true;
+      return {
+        totalMessages: total,
+        visibleMessages: visible,
+        hiddenMessages: hidden,
+        keepLastN: this.settings.keepLastN,
+        trimThreshold: this.settings.trimThreshold,
+        mode: this.settings.trimMode
+      };
     }
 
-    _hideNode(node) {
-      if (!(node instanceof Element)) {
-        return false;
-      }
-
-      const state = node.getAttribute(Constants.ATTR_STATE);
-      if (state === Constants.STATE_HIDDEN) {
-        return false;
-      }
-
-      if (state === Constants.STATE_COLLAPSED) {
-        this.restoreNode(node);
-      }
-
-      node.classList.add(Constants.CLASS_HIDDEN);
-      node.setAttribute(Constants.ATTR_STATE, Constants.STATE_HIDDEN);
-      this._ensureNodeId(node);
-      return true;
+    _emptyStats() {
+      return {
+        totalMessages: 0,
+        visibleMessages: 0,
+        hiddenMessages: 0,
+        keepLastN: this.settings.keepLastN,
+        trimThreshold: this.settings.trimThreshold,
+        mode: this.settings.trimMode
+      };
     }
 
-    _removeNode(node) {
-      if (!(node instanceof Element)) {
-        return false;
-      }
+    _finalizeResult({ reason, trimmed, skipped, details }) {
+      this.lastResult = {
+        reason,
+        trimmed,
+        skipped,
+        details,
+        timestamp: Date.now()
+      };
 
-      const nodeId = this._ensureNodeId(node);
-      if (this.removedCache.has(nodeId)) {
-        return false;
-      }
-
-      const parent = node.parentNode;
-      if (!(parent instanceof Element || parent instanceof DocumentFragment)) {
-        return false;
-      }
-
-      const placeholder = document.createElement("div");
-      placeholder.className = Constants.CLASS_REMOVED_PLACEHOLDER;
-      placeholder.setAttribute(Constants.ATTR_REMOVED_PLACEHOLDER, "1");
-      placeholder.setAttribute(Constants.ATTR_NODE_ID, nodeId);
-      placeholder.textContent = "Older message removed by ChatGPT DOM Trimmer";
-
-      parent.insertBefore(placeholder, node);
-      parent.removeChild(node);
-
-      this.removedCache.set(nodeId, {
-        node,
-        placeholder,
-        parent
-      });
-
-      return true;
+      this.logger.log("trim result", this.lastResult);
+      return { ...this.lastResult };
     }
   }
 

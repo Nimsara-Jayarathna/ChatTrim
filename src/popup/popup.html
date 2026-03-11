@@ -10,51 +10,105 @@
     <main class="popup">
       <header class="popup__header">
         <h1>ChatGPT DOM Trimmer</h1>
-        <p>Keep only recent messages rendered for better browser performance.</p>
+        <p>Compress older messages so long chats stay smooth.</p>
       </header>
 
-      <section class="popup__section">
-        <label class="switch-row" for="enabledToggle">
-          <span>Enable trimming</span>
+      <section class="card">
+        <h2>General</h2>
+        <label class="row toggle-row" for="enabledToggle">
+          <span>Enable extension</span>
           <input id="enabledToggle" type="checkbox" />
         </label>
-
-        <label class="field" for="modeSelect">
+        <label class="row toggle-row" for="autoRunToggle">
+          <span>Auto-run on page load</span>
+          <input id="autoRunToggle" type="checkbox" />
+        </label>
+        <label class="row" for="trimModeSelect">
           <span>Trim mode</span>
-          <select id="modeSelect">
-            <option value="collapse">Collapse (safe default)</option>
+          <select id="trimModeSelect">
+            <option value="grouped">Grouped compress (recommended)</option>
             <option value="hide">Hide</option>
             <option value="remove">Remove (experimental)</option>
           </select>
         </label>
+      </section>
 
-        <label class="field" for="keepLastInput">
-          <span>Keep last N messages visible</span>
-          <input id="keepLastInput" type="number" min="1" max="500" step="1" />
+      <section class="card">
+        <h2>Message Window</h2>
+        <label class="row" for="keepLastInput">
+          <span>Keep last N visible</span>
+          <input id="keepLastInput" type="number" min="1" max="500" />
         </label>
+        <div class="preset-row" id="presetRow">
+          <button type="button" data-preset="10">10</button>
+          <button type="button" data-preset="20">20</button>
+          <button type="button" data-preset="30">30</button>
+          <button type="button" data-preset="50">50</button>
+        </div>
+        <p class="hint">Recommended: 15-30 for best performance.</p>
 
-        <label class="switch-row" for="overlayToggle">
-          <span>Show floating overlay</span>
-          <input id="overlayToggle" type="checkbox" />
+        <label class="row" for="thresholdInput">
+          <span>Only trim when total exceeds</span>
+          <input id="thresholdInput" type="number" min="5" max="2000" />
         </label>
+      </section>
 
-        <label class="switch-row" for="debugToggle">
+      <section class="card">
+        <h2>Floating Widget</h2>
+        <label class="row toggle-row" for="widgetEnabledToggle">
+          <span>Show widget</span>
+          <input id="widgetEnabledToggle" type="checkbox" />
+        </label>
+        <label class="row toggle-row" for="widgetCompactToggle">
+          <span>Compact mode</span>
+          <input id="widgetCompactToggle" type="checkbox" />
+        </label>
+        <label class="row" for="widgetPositionSelect">
+          <span>Widget position</span>
+          <select id="widgetPositionSelect">
+            <option value="bottom-right">Bottom right</option>
+            <option value="bottom-left">Bottom left</option>
+          </select>
+        </label>
+      </section>
+
+      <section class="card">
+        <h2>Advanced</h2>
+        <label class="row toggle-row" for="debugToggle">
           <span>Debug logs</span>
           <input id="debugToggle" type="checkbox" />
         </label>
+        <label class="row" for="themeSelect">
+          <span>Theme preference</span>
+          <select id="themeSelect">
+            <option value="auto">Auto</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
       </section>
 
-      <section class="popup__section popup__actions">
-        <button id="trimNowBtn" type="button">Trim now</button>
-        <button id="restoreBtn" type="button">Restore hidden messages</button>
+      <section class="card status-card">
+        <h2>Live Status</h2>
+        <div class="stats-grid">
+          <div><span>Total</span><strong id="statTotal">-</strong></div>
+          <div><span>Visible</span><strong id="statVisible">-</strong></div>
+          <div><span>Hidden</span><strong id="statHidden">-</strong></div>
+        </div>
+        <p id="statusLine" class="status-line">Loading status...</p>
       </section>
 
       <footer class="popup__footer">
-        <div id="statusText" role="status">Loading status...</div>
+        <button id="saveBtn" type="button" class="primary">Save settings</button>
+        <button id="trimNowBtn" type="button">Trim now</button>
+        <button id="restoreBtn" type="button">Restore</button>
+        <button id="pauseBtn" type="button">Pause/Resume</button>
       </footer>
+      <p id="feedbackLine" class="feedback"></p>
     </main>
 
     <script src="../shared/constants.js"></script>
+    <script src="../shared/logger.js"></script>
     <script src="../shared/storage.js"></script>
     <script src="popup.js"></script>
   </body>

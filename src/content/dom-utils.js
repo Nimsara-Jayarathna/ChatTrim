@@ -4,30 +4,83 @@
 
   const { Constants } = root.ChatTrim;
   if (!Constants) {
-    throw new Error("ChatTrim constants must be loaded before DOM utils.");
+    throw new Error("ChatTrim constants must be loaded before dom-utils module.");
   }
 
   function isChatPage(loc = window.location) {
     if (!loc || !loc.hostname) {
       return false;
     }
+
     return Constants.CHAT_HOSTS.some(
       (host) => loc.hostname === host || loc.hostname.endsWith(`.${host}`)
     );
   }
 
-  function isElementVisible(element) {
-    if (!(element instanceof Element)) {
-      return false;
+  function getMainRoot() {
+    return document.querySelector("main");
+  }
+
+  function getPotentialConversationRoot() {
+    const main = getMainRoot();
+    if (!main) {
+      return null;
     }
 
-    const style = window.getComputedStyle(element);
-    if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
-      return false;
+    return (
+      main.querySelector('[data-testid^="conversation-turn-"]') ||
+      main.querySelector("[data-message-author-role]") ||
+      main
+    );
+  }
+
+  async function waitForChatRoot({ timeoutMs, intervalMs } = {}) {
+    const timeout = timeoutMs || Constants.CHAT_ROOT_WAIT_TIMEOUT_MS;
+    const interval = intervalMs || Constants.CHAT_ROOT_WAIT_INTERVAL_MS;
+
+    const immediateRoot = getPotentialConversationRoot();
+    if (immediateRoot) {
+      return immediateRoot;
     }
 
-    const rect = element.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
+    return new Promise((resolve) => {
+      const startTime = Date.now();
+      let settled = false;
+
+      const settle = (value) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        observer.disconnect();
+        clearInterval(timer);
+        resolve(value);
+      };
+
+      const observer = new MutationObserver(() => {
+        const rootNode = getPotentialConversationRoot();
+        if (rootNode) {
+          settle(rootNode);
+        }
+      });
+
+      observer.observe(document.documentElement || document, {
+        childList: true,
+        subtree: true
+      });
+
+      const timer = window.setInterval(() => {
+        const rootNode = getPotentialConversationRoot();
+        if (rootNode) {
+          settle(rootNode);
+          return;
+        }
+
+        if (Date.now() - startTime >= timeout) {
+          settle(null);
+        }
+      }, interval);
+    });
   }
 
   function sortByDomOrder(nodes) {
@@ -35,9 +88,28 @@
       if (a === b) {
         return 0;
       }
+
       const position = a.compareDocumentPosition(b);
       return position & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
     });
+  }
+
+  function dedupeNodes(nodes) {
+    const seen = new Set();
+    const result = [];
+
+    for (const node of nodes) {
+      if (!(node instanceof Element)) {
+        continue;
+      }
+      if (seen.has(node)) {
+        continue;
+      }
+      seen.add(node);
+      result.push(node);
+    }
+
+    return result;
   }
 
   function normalizeMessageNode(node) {
@@ -45,13 +117,9 @@
       return null;
     }
 
-    if (node.matches('article[data-testid^="conversation-turn-"]')) {
-      return node;
-    }
-
-    const turnWrapper = node.closest('article[data-testid^="conversation-turn-"], [data-testid^="conversation-turn-"]');
-    if (turnWrapper instanceof Element) {
-      return turnWrapper;
+    const conversationTurn = node.closest('article[data-testid^="conversation-turn-"], [data-testid^="conversation-turn-"]');
+    if (conversationTurn instanceof Element) {
+      return conversationTurn;
     }
 
     const roleNode = node.matches("[data-message-author-role]")
@@ -63,7 +131,7 @@
       return wrapper instanceof Element ? wrapper : roleNode;
     }
 
-    return node;
+    return node.closest("main > div, main > section, article, section") || node;
   }
 
   function isLikelyMessageNode(node) {
@@ -75,69 +143,66 @@
       return false;
     }
 
-    if (node.id === Constants.OVERLAY_ID || node.closest(`#${Constants.OVERLAY_ID}`)) {
+    if (
+      node.closest("form") ||
+      node.matches("textarea, input, nav, aside, header") ||
+      node.closest("nav, aside")
+    ) {
       return false;
     }
 
-    if (node.closest("form, textarea, input, aside, nav, [role='navigation']")) {
+    if (node.hasAttribute(Constants.ATTR_WIDGET_ROOT) || node.closest(`[${Constants.ATTR_WIDGET_ROOT}]`)) {
       return false;
     }
 
-    const dataTestId = node.getAttribute("data-testid") || "";
-    const hasTurnId = dataTestId.startsWith("conversation-turn-");
-    const hasRoleNode =
-      node.hasAttribute("data-message-author-role") ||
-      !!node.querySelector("[data-message-author-role]");
-    const hasContentSignals = !!node.querySelector(
-      ".markdown, .prose, p, pre, code, ul, ol, blockquote"
-    );
+    if (node.getAttribute(Constants.ATTR_GROUP_BLOCK) === "1") {
+      return false;
+    }
 
-    return hasTurnId || hasRoleNode || hasContentSignals;
+    const testId = node.getAttribute("data-testid") || "";
+    if (testId.startsWith("conversation-turn-")) {
+      return true;
+    }
+
+    if (node.hasAttribute("data-message-author-role") || node.querySelector("[data-message-author-role]")) {
+      return true;
+    }
+
+    const hasTextualSignal = !!node.querySelector(".markdown, .prose, p, pre, code, ul, ol, blockquote");
+    return hasTextualSignal;
   }
 
-  function dedupeNodes(nodes) {
-    const seen = new Set();
-    const unique = [];
-
-    for (const node of nodes) {
-      if (!(node instanceof Element)) {
-        continue;
-      }
-      if (seen.has(node)) {
-        continue;
-      }
-      seen.add(node);
-      unique.push(node);
-    }
-
-    return unique;
+  function removeNestedParents(nodes) {
+    return nodes.filter((node, index) => {
+      return !nodes.some((candidate, candidateIndex) => {
+        if (index === candidateIndex) {
+          return false;
+        }
+        return candidate.contains(node);
+      });
+    });
   }
 
   function findMessageNodes() {
-    const selectorResults = [];
+    const allCandidates = [];
 
-    for (const selector of Constants.MESSAGE_SELECTORS) {
-      const raw = Array.from(document.querySelectorAll(selector));
-      if (!raw.length) {
+    for (const selector of Constants.CHAT_MESSAGE_SELECTORS) {
+      const matches = Array.from(document.querySelectorAll(selector));
+      if (!matches.length) {
         continue;
       }
 
-      const normalized = dedupeNodes(raw.map(normalizeMessageNode).filter(Boolean))
-        .filter(isLikelyMessageNode);
-
-      if (normalized.length >= 2) {
-        return sortByDomOrder(normalized);
-      }
-
-      if (normalized.length) {
-        selectorResults.push(...normalized);
+      for (const match of matches) {
+        const normalized = normalizeMessageNode(match);
+        if (normalized && isLikelyMessageNode(normalized)) {
+          allCandidates.push(normalized);
+        }
       }
     }
 
-    const fallbackNodes = dedupeNodes(selectorResults)
-      .filter(isLikelyMessageNode);
-
-    return sortByDomOrder(fallbackNodes);
+    const unique = dedupeNodes(allCandidates);
+    const flat = removeNestedParents(unique);
+    return sortByDomOrder(flat);
   }
 
   function hasRelevantMutation(mutations) {
@@ -145,20 +210,25 @@
       return false;
     }
 
-    const selector = Constants.MESSAGE_SELECTORS.join(",");
+    const joinedSelector = Constants.CHAT_MESSAGE_SELECTORS.join(",");
 
     for (const mutation of mutations) {
       if (mutation.type === "childList") {
         const changedNodes = [...mutation.addedNodes, ...mutation.removedNodes];
-
         for (const node of changedNodes) {
           if (!(node instanceof Element)) {
             continue;
           }
-          if (node.id === Constants.OVERLAY_ID || node.closest(`#${Constants.OVERLAY_ID}`)) {
+
+          if (node.hasAttribute(Constants.ATTR_WIDGET_ROOT) || node.closest(`[${Constants.ATTR_WIDGET_ROOT}]`)) {
             continue;
           }
-          if (node.matches(selector) || node.querySelector(selector) || node.closest("main")) {
+
+          if (
+            node.matches(joinedSelector) ||
+            node.querySelector(joinedSelector) ||
+            node.closest("main")
+          ) {
             return true;
           }
         }
@@ -169,7 +239,7 @@
         if (
           target instanceof Element &&
           target.closest("main") &&
-          !target.closest(`#${Constants.OVERLAY_ID}`)
+          !target.closest(`[${Constants.ATTR_WIDGET_ROOT}]`)
         ) {
           return true;
         }
@@ -179,80 +249,25 @@
     return false;
   }
 
-  function hasStopButtonVisible() {
-    for (const selector of Constants.STOP_BUTTON_SELECTORS) {
-      const button = document.querySelector(selector);
-      if (button && isElementVisible(button)) {
-        return true;
-      }
+  function resolveThemeClass(themePreference) {
+    if (themePreference === Constants.THEMES.DARK) {
+      return Constants.CLASS_THEME_DARK;
     }
 
-    const buttons = Array.from(document.querySelectorAll("button"));
-    for (const button of buttons) {
-      const text = (button.textContent || "").trim().toLowerCase();
-      if (!text) {
-        continue;
-      }
-      if ((text.includes("stop generating") || text.includes("stop response")) && isElementVisible(button)) {
-        return true;
-      }
+    if (themePreference === Constants.THEMES.LIGHT) {
+      return Constants.CLASS_THEME_LIGHT;
     }
 
-    return false;
-  }
-
-  function hasStreamingMarker() {
-    for (const selector of Constants.STREAMING_MARKER_SELECTORS) {
-      const marker = document.querySelector(selector);
-      if (marker && marker.closest("main")) {
-        return true;
-      }
-    }
-
-    const messages = findMessageNodes();
-    if (!messages.length) {
-      return false;
-    }
-
-    const lastMessage = messages[messages.length - 1];
-    if (!lastMessage) {
-      return false;
-    }
-
-    const text = (lastMessage.textContent || "").trim();
-    if (text.endsWith("▍")) {
-      return true;
-    }
-
-    return false;
-  }
-
-  function isStreamingActive() {
-    return hasStopButtonVisible() || hasStreamingMarker();
-  }
-
-  function isSafeToTrimNode(node) {
-    if (!isLikelyMessageNode(node)) {
-      return false;
-    }
-
-    if (node.contains(document.activeElement)) {
-      return false;
-    }
-
-    if (node.querySelector("textarea, input, [contenteditable='true']")) {
-      return false;
-    }
-
-    return true;
+    const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    return prefersDark ? Constants.CLASS_THEME_DARK : Constants.CLASS_THEME_LIGHT;
   }
 
   root.ChatTrim.DomUtils = {
     isChatPage,
-    isElementVisible,
+    getMainRoot,
+    waitForChatRoot,
     findMessageNodes,
     hasRelevantMutation,
-    isStreamingActive,
-    isSafeToTrimNode
+    resolveThemeClass
   };
 })();

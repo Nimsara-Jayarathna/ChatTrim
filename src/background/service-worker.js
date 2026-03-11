@@ -16,9 +16,9 @@ function ensureDefaults() {
     }
 
     const patch = {};
-    for (const [key, defaultValue] of Object.entries(defaults)) {
+    for (const key of keys) {
       if (typeof stored[key] === "undefined") {
-        patch[key] = defaultValue;
+        patch[key] = defaults[key];
       }
     }
 

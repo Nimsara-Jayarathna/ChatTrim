@@ -1,42 +1,72 @@
-# ChatGPT DOM Trimmer
+# ChatGPT DOM Trimmer (V2)
 
-ChatGPT DOM Trimmer is a Chrome extension (Manifest V3) that improves browser-side performance on very long ChatGPT conversations.
+ChatGPT DOM Trimmer is a Manifest V3 Chrome extension that improves browser performance in very long ChatGPT conversations.
 
-It works only on the rendered page DOM and does **not** modify OpenAI backend memory, server-side conversation history, or network requests.
+It is a **client-side rendering helper only**.
+It only changes what is visible in your browser DOM and does **not** modify:
+- OpenAI backend memory
+- server-side conversation history
+- network requests or payloads
+- model memory/state
 
-## Features
+## Problem Solved
 
-- Auto-runs on `chat.openai.com` and `chatgpt.com` conversation pages.
-- Detects chat message nodes with fallback selector strategies.
-- Keeps only the latest **N** messages visible/rendered (`N` configurable).
-- Trimming modes:
-  - `collapse` (default, safest): collapses older message content into lightweight placeholders.
-  - `hide`: hides older messages visually.
-  - `remove` (**experimental**): removes older message nodes from DOM with in-session restoration cache.
-- Popup controls:
-  - Enable/disable behavior
-  - Trim mode selector
-  - Keep last N
-  - Trim now
-  - Restore hidden messages
-  - Debug mode toggle
-  - Live status text
-- Floating in-page control:
-  - Trim now
-  - Restore
-  - Pause/Resume
-  - Draggable panel
-- Uses `chrome.storage.sync` for persistent settings.
-- MutationObserver-based auto-retrim with debouncing.
-- Best-effort streaming detection to avoid trimming during active assistant generation.
+Long chats can become slow because too many historical messages stay mounted in the page DOM.
+V2 solves this with a cleaner UX: instead of repeating one placeholder row per hidden message, it compresses older messages into a **single grouped summary block**.
 
-## Default Settings
+## Core Features
 
-- `enabled`: `true`
-- `trimMode`: `collapse`
-- `keepLastN`: `20`
-- `debug`: `false`
-- `overlayEnabled`: `true`
+- Auto-runs on `chat.openai.com` and `chatgpt.com`
+- Early initialization (`document_start`) with safe wait-for-chat-root logic
+- Message detection with selector fallback strategy
+- Live streaming detection and safe trim deferral during generation
+- Live stats:
+  - total messages
+  - visible messages
+  - hidden/compressed messages
+  - mode and keep-last settings
+  - active/paused/streaming state
+- Settings persisted in `chrome.storage.sync`
+
+## Modes
+
+### 1) Grouped Compress (Default, Safest)
+- Hides older messages beyond keep-last
+- Shows one polished grouped block with summary and actions:
+  - Expand all
+  - Expand 10 more
+  - Restore original view
+- Prevents visual clutter from repetitive placeholders
+
+### 2) Hide
+- Old messages are visually hidden
+- Can be restored
+
+### 3) Remove (Experimental)
+- Old messages are removed from DOM
+- Restoration works only if references remain available in the same page session
+
+## Settings
+
+Popup controls include:
+- Enable extension
+- Auto-run on page load
+- Floating widget enabled/disabled
+- Widget compact mode
+- Widget position (bottom-right / bottom-left)
+- Trim mode (grouped / hide / remove experimental)
+- Keep last N visible
+- Keep-last presets (10 / 20 / 30 / 50)
+- Minimum trim threshold (trim only when total exceeds threshold)
+- Debug mode
+- Theme preference (auto / dark / light)
+
+## Floating Widget
+
+Optional in-page widget provides:
+- Status badge: Active / Paused / Streaming
+- Stats: total, visible, hidden
+- Actions: Trim now, Restore, Pause/Resume
 
 ## Project Structure
 
@@ -44,56 +74,47 @@ It works only on the rendered page DOM and does **not** modify OpenAI backend me
 - `src/background/service-worker.js`
 - `src/shared/constants.js`
 - `src/shared/storage.js`
-- `src/content/dom-utils.js`
-- `src/content/trimmer.js`
-- `src/content/overlay.js`
+- `src/shared/logger.js`
 - `src/content/content.js`
+- `src/content/dom-utils.js`
+- `src/content/streaming.js`
+- `src/content/trimmer.js`
+- `src/content/grouped-block.js`
+- `src/content/overlay.js`
 - `src/content/styles.css`
 - `src/popup/popup.html`
-- `src/popup/popup.css`
 - `src/popup/popup.js`
+- `src/popup/popup.css`
 
 ## Install (Load Unpacked)
 
 1. Open Chrome and go to `chrome://extensions`.
-2. Turn on **Developer mode**.
+2. Enable **Developer mode**.
 3. Click **Load unpacked**.
 4. Select this project folder.
 
-## How It Works
+## Usage
 
-1. Content script detects message elements inside ChatGPT page `<main>`.
-2. Extension computes the oldest messages beyond `keepLastN`.
-3. Depending on selected mode, old messages are collapsed/hidden/removed.
-4. MutationObserver watches for incoming new messages and retrims with debounce.
-5. If streaming is active (for example, Stop button visible), trimming is deferred.
+1. Open a ChatGPT conversation.
+2. Open extension popup and set desired keep-last + mode.
+3. Keep default grouped mode for safest UX.
+4. Use **Trim now** for manual action.
+5. Use **Restore** to bring hidden/removed messages back (when possible).
 
-## Warnings
+## Limitations
 
-- `remove` mode is experimental and may be less stable across ChatGPT UI updates.
-- Restoration for remove mode is guaranteed only within the same live page session while cached references still exist.
-- ChatGPT DOM can change; selector updates may be required in future.
+- ChatGPT DOM structure may change over time; selector updates may be required.
+- Streaming detection is heuristic and best-effort.
+- Remove mode is experimental and less robust than grouped mode.
+- Restore for remove mode is session-bound and not guaranteed after major rerenders/navigation.
 
-## Known Limitations
+## Warning: Remove Mode
 
-- Streaming detection is best-effort and depends on ChatGPT UI markers.
-- Message selectors are defensive but not guaranteed against major UI redesigns.
-- Some ChatGPT interactions can re-render message trees, reducing remove-mode restoration reliability.
-
-## Manual Test Checklist
-
-1. Load a long conversation and verify old messages are collapsed by default.
-2. Change mode in popup to `hide` and `remove` and confirm behavior.
-3. Adjust keep-last-N and verify trimming threshold updates.
-4. Click **Trim now** from popup and overlay.
-5. Click **Restore hidden messages** and verify restoration.
-6. Generate a new assistant response and verify trimming is delayed until streaming settles.
-7. Toggle extension disabled and verify full conversation restoration.
-8. Switch chats and verify extension re-evaluates correctly.
+`remove` mode can be less stable and should be used only if grouped/hide are not enough.
 
 ## Future Improvements
 
-- Per-conversation custom settings.
-- Better visual summary for removed groups (range of trimmed messages).
-- Optional keyboard shortcuts for trim/restore/pause.
-- More granular streaming-state heuristics tied to last assistant turn.
+- Per-conversation profiles (different keep-last/threshold per chat)
+- Keyboard shortcuts for trim/restore/pause
+- Optional chunk grouping (e.g., 1-50, 51-100) with collapsible stacks
+- More advanced streaming heuristics tied to per-turn state

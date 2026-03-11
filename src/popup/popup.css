@@ -1,0 +1,101 @@
+:root {
+  color-scheme: light;
+  font-family: "Segoe UI", Tahoma, sans-serif;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background: linear-gradient(180deg, #f8fafc 0%, #eff6ff 100%);
+  color: #0f172a;
+}
+
+.popup {
+  padding: 14px;
+}
+
+.popup__header h1 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.popup__header p {
+  margin: 5px 0 0;
+  font-size: 12px;
+  color: #334155;
+}
+
+.popup__section {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.field,
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.field {
+  flex-direction: column;
+  align-items: stretch;
+  margin-top: 10px;
+}
+
+.field span {
+  font-weight: 600;
+}
+
+.switch-row + .field,
+.switch-row + .switch-row,
+.field + .switch-row,
+.field + .field {
+  margin-top: 10px;
+}
+
+input[type="number"],
+select {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid rgba(100, 116, 139, 0.4);
+  padding: 7px 8px;
+  font-size: 13px;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.popup__actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.popup__actions button {
+  border: 1px solid rgba(100, 116, 139, 0.35);
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 13px;
+  padding: 8px;
+  cursor: pointer;
+}
+
+.popup__actions button:hover {
+  background: #f8fafc;
+}
+
+.popup__footer {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #334155;
+}
+
+#statusText {
+  min-height: 18px;
+}

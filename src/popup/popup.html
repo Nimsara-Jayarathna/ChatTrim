@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ChatGPT DOM Trimmer</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="popup__header">
+        <h1>ChatGPT DOM Trimmer</h1>
+        <p>Keep only recent messages rendered for better browser performance.</p>
+      </header>
+
+      <section class="popup__section">
+        <label class="switch-row" for="enabledToggle">
+          <span>Enable trimming</span>
+          <input id="enabledToggle" type="checkbox" />
+        </label>
+
+        <label class="field" for="modeSelect">
+          <span>Trim mode</span>
+          <select id="modeSelect">
+            <option value="collapse">Collapse (safe default)</option>
+            <option value="hide">Hide</option>
+            <option value="remove">Remove (experimental)</option>
+          </select>
+        </label>
+
+        <label class="field" for="keepLastInput">
+          <span>Keep last N messages visible</span>
+          <input id="keepLastInput" type="number" min="1" max="500" step="1" />
+        </label>
+
+        <label class="switch-row" for="overlayToggle">
+          <span>Show floating overlay</span>
+          <input id="overlayToggle" type="checkbox" />
+        </label>
+
+        <label class="switch-row" for="debugToggle">
+          <span>Debug logs</span>
+          <input id="debugToggle" type="checkbox" />
+        </label>
+      </section>
+
+      <section class="popup__section popup__actions">
+        <button id="trimNowBtn" type="button">Trim now</button>
+        <button id="restoreBtn" type="button">Restore hidden messages</button>
+      </section>
+
+      <footer class="popup__footer">
+        <div id="statusText" role="status">Loading status...</div>
+      </footer>
+    </main>
+
+    <script src="../shared/constants.js"></script>
+    <script src="../shared/storage.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

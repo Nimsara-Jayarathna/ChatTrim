@@ -2,8 +2,8 @@
   const root = typeof globalThis !== "undefined" ? globalThis : window;
   root.ChatTrim = root.ChatTrim || {};
 
-  const { Constants, Storage, DomUtils, Streaming, DomTrimmer, WidgetOverlay, Logger } = root.ChatTrim;
-  if (!Constants || !Storage || !DomUtils || !Streaming || !DomTrimmer || !WidgetOverlay || !Logger) {
+  const { Constants, Storage, DomUtils, Streaming, DomTrimmer, Logger } = root.ChatTrim;
+  if (!Constants || !Storage || !DomUtils || !Streaming || !DomTrimmer || !Logger) {
     return;
   }
 
@@ -20,18 +20,13 @@
     storageUnsubscribe: null,
     urlPollTimer: null,
     lastUrl: window.location.href,
-    trimmer: null,
-    widget: null
+    trimmer: null
   };
 
   const logger = Logger.createLogger("content", () => state.settings.debug);
 
   function getStreamingStatus() {
     return Streaming.getStreamingStatus();
-  }
-
-  function getThemeClass() {
-    return DomUtils.resolveThemeClass(state.settings.theme);
   }
 
   function shouldAutoTrim() {
@@ -51,39 +46,9 @@
       trimMode: state.settings.trimMode,
       keepLastN: state.settings.keepLastN,
       trimThreshold: state.settings.trimThreshold,
-      widgetEnabled: state.settings.widgetEnabled,
-      widgetCompact: state.settings.widgetCompact,
-      widgetPosition: state.settings.widgetPosition,
       chatReady: state.chatReady,
       ...trimmerStatus
     };
-  }
-
-  function updateWidget() {
-    if (!state.widget) {
-      return;
-    }
-
-    if (!state.settings.widgetEnabled) {
-      state.widget.unmount();
-      return;
-    }
-
-    if (!document.body) {
-      return;
-    }
-
-    state.widget.mount();
-    state.widget.update({
-      enabled: state.settings.enabled,
-      paused: state.paused,
-      streaming: getStreamingStatus().active,
-      mode: state.settings.trimMode,
-      widgetCompact: state.settings.widgetCompact,
-      widgetPosition: state.settings.widgetPosition,
-      themeClass: getThemeClass(),
-      stats: state.trimmer ? state.trimmer.getStats() : undefined
-    });
   }
 
   function scheduleTrim(reason, delayMs = Constants.TRIM_DEBOUNCE_MS) {
@@ -123,7 +88,6 @@
     // Avoid DOM mutations during active generation to prevent interfering with the current turn.
     if (streaming.active && !allowDuringStreaming) {
       scheduleTrim("streaming-settle", Constants.STREAMING_SETTLE_DELAY_MS);
-      updateWidget();
       return { skipped: true, details: "streaming" };
     }
 
@@ -133,7 +97,6 @@
       resetManualExpand,
       allowDuringStreaming
     });
-    updateWidget();
     return result;
   }
 
@@ -142,9 +105,7 @@
       return { restored: 0, removedRestored: 0 };
     }
 
-    const result = state.trimmer.restoreAll({ includeRemoved });
-    updateWidget();
-    return result;
+    return state.trimmer.restoreAll({ includeRemoved });
   }
 
   function setPaused(nextPaused) {
@@ -152,7 +113,6 @@
     if (!state.paused && shouldAutoTrim()) {
       scheduleTrim("resume", 120);
     }
-    updateWidget();
   }
 
   function applySettings(nextSettings) {
@@ -165,8 +125,6 @@
     if (!state.settings.enabled && state.trimmer) {
       state.trimmer.restoreAll({ includeRemoved: true, silent: true });
     }
-
-    updateWidget();
 
     if (shouldAutoTrim()) {
       scheduleTrim("settings-updated", 180);
@@ -227,7 +185,6 @@
     state.chatReady = false;
     DomUtils.waitForChatRoot().then((rootNode) => {
       state.chatReady = Boolean(rootNode);
-      updateWidget();
       if (state.chatReady && shouldAutoTrim()) {
         scheduleTrim("route-change", 260);
       }
@@ -301,38 +258,6 @@
     });
   }
 
-  function initializeWidget() {
-    state.widget = new WidgetOverlay({
-      logger,
-      onTrim: () => {
-        runTrim({
-          reason: "widget",
-          force: true,
-          resetManualExpand: true,
-          allowDuringStreaming: false
-        });
-      },
-      onRestore: () => {
-        restoreAll({ includeRemoved: true });
-      },
-      onTogglePause: () => {
-        setPaused(!state.paused);
-      }
-    });
-
-    if (document.body) {
-      updateWidget();
-    } else {
-      window.addEventListener(
-        "DOMContentLoaded",
-        () => {
-          updateWidget();
-        },
-        { once: true }
-      );
-    }
-  }
-
   async function init() {
     state.settings = await Storage.getSettings();
 
@@ -342,7 +267,6 @@
     });
 
     state.trimmer.updateSettings(state.settings);
-    initializeWidget();
     attachRuntimeListener();
 
     state.storageUnsubscribe = Storage.onSettingsChanged((settings) => {
@@ -357,7 +281,6 @@
     state.chatReady = Boolean(chatRoot);
 
     applySettings(state.settings);
-    updateWidget();
 
     if (state.chatReady && shouldAutoTrim()) {
       scheduleTrim("initial", 220);

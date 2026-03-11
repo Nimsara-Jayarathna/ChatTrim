@@ -20,6 +20,7 @@ V2 solves this with a cleaner UX: instead of repeating one placeholder row per h
 - Early initialization (`document_start`) with safe wait-for-chat-root logic
 - Message detection with selector fallback strategy
 - Live streaming detection and safe trim deferral during generation
+- Popup-only control surface (no persistent in-page floating widget)
 - Live stats:
   - total messages
   - visible messages
@@ -51,22 +52,12 @@ V2 solves this with a cleaner UX: instead of repeating one placeholder row per h
 Popup controls include:
 - Enable extension
 - Auto-run on page load
-- Floating widget enabled/disabled
-- Widget compact mode
-- Widget position (bottom-right / bottom-left)
 - Trim mode (grouped / hide / remove experimental)
 - Keep last N visible
 - Keep-last presets (10 / 20 / 30 / 50)
 - Minimum trim threshold (trim only when total exceeds threshold)
 - Debug mode
 - Theme preference (auto / dark / light)
-
-## Floating Widget
-
-Optional in-page widget provides:
-- Status badge: Active / Paused / Streaming
-- Stats: total, visible, hidden
-- Actions: Trim now, Restore, Pause/Resume
 
 ## Project Structure
 
@@ -80,7 +71,6 @@ Optional in-page widget provides:
 - `src/content/streaming.js`
 - `src/content/trimmer.js`
 - `src/content/grouped-block.js`
-- `src/content/overlay.js`
 - `src/content/styles.css`
 - `src/popup/popup.html`
 - `src/popup/popup.js`

@@ -11,7 +11,6 @@
     DEFAULT_SETTINGS,
     MODES,
     THEMES,
-    WIDGET_POSITIONS,
     STORAGE_AREA,
     STORAGE_KEYS
   } = constants;
@@ -27,17 +26,6 @@
     return {
       enabled: typeof input.enabled === "boolean" ? input.enabled : DEFAULT_SETTINGS.enabled,
       autoRun: typeof input.autoRun === "boolean" ? input.autoRun : DEFAULT_SETTINGS.autoRun,
-      widgetEnabled:
-        typeof input.widgetEnabled === "boolean"
-          ? input.widgetEnabled
-          : DEFAULT_SETTINGS.widgetEnabled,
-      widgetCompact:
-        typeof input.widgetCompact === "boolean"
-          ? input.widgetCompact
-          : DEFAULT_SETTINGS.widgetCompact,
-      widgetPosition: Object.values(WIDGET_POSITIONS).includes(input.widgetPosition)
-        ? input.widgetPosition
-        : DEFAULT_SETTINGS.widgetPosition,
       trimMode: Object.values(MODES).includes(input.trimMode)
         ? input.trimMode
         : DEFAULT_SETTINGS.trimMode,

@@ -31,7 +31,6 @@
         "src/content/streaming.js",
         "src/content/grouped-block.js",
         "src/content/trimmer.js",
-        "src/content/overlay.js",
         "src/content/content.js"
       ]
     }

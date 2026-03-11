@@ -151,10 +151,6 @@
       return false;
     }
 
-    if (node.hasAttribute(Constants.ATTR_WIDGET_ROOT) || node.closest(`[${Constants.ATTR_WIDGET_ROOT}]`)) {
-      return false;
-    }
-
     if (node.getAttribute(Constants.ATTR_GROUP_BLOCK) === "1") {
       return false;
     }
@@ -220,10 +216,6 @@
             continue;
           }
 
-          if (node.hasAttribute(Constants.ATTR_WIDGET_ROOT) || node.closest(`[${Constants.ATTR_WIDGET_ROOT}]`)) {
-            continue;
-          }
-
           if (
             node.matches(joinedSelector) ||
             node.querySelector(joinedSelector) ||
@@ -238,8 +230,7 @@
         const target = mutation.target;
         if (
           target instanceof Element &&
-          target.closest("main") &&
-          !target.closest(`[${Constants.ATTR_WIDGET_ROOT}]`)
+          target.closest("main")
         ) {
           return true;
         }

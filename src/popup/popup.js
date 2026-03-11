@@ -9,9 +9,6 @@
   const ui = {
     enabledToggle: document.getElementById("enabledToggle"),
     autoRunToggle: document.getElementById("autoRunToggle"),
-    widgetEnabledToggle: document.getElementById("widgetEnabledToggle"),
-    widgetCompactToggle: document.getElementById("widgetCompactToggle"),
-    widgetPositionSelect: document.getElementById("widgetPositionSelect"),
     trimModeSelect: document.getElementById("trimModeSelect"),
     keepLastInput: document.getElementById("keepLastInput"),
     thresholdInput: document.getElementById("thresholdInput"),
@@ -48,16 +45,12 @@
   function writeSettingsForm(settings) {
     ui.enabledToggle.checked = settings.enabled;
     ui.autoRunToggle.checked = settings.autoRun;
-    ui.widgetEnabledToggle.checked = settings.widgetEnabled;
-    ui.widgetCompactToggle.checked = settings.widgetCompact;
-    ui.widgetPositionSelect.value = settings.widgetPosition;
     ui.trimModeSelect.value = settings.trimMode;
     ui.keepLastInput.value = String(settings.keepLastN);
     ui.thresholdInput.value = String(settings.trimThreshold);
     ui.debugToggle.checked = settings.debug;
     ui.themeSelect.value = settings.theme;
 
-    setWidgetControlState(settings.widgetEnabled);
     highlightPreset(settings.keepLastN);
   }
 
@@ -68,9 +61,6 @@
     return {
       enabled: ui.enabledToggle.checked,
       autoRun: ui.autoRunToggle.checked,
-      widgetEnabled: ui.widgetEnabledToggle.checked,
-      widgetCompact: ui.widgetCompactToggle.checked,
-      widgetPosition: ui.widgetPositionSelect.value,
       trimMode: ui.trimModeSelect.value,
       keepLastN,
       trimThreshold: threshold,
@@ -87,11 +77,6 @@
       const preset = Number.parseInt(button.dataset.preset, 10);
       button.classList.toggle("is-active", preset === numberValue);
     }
-  }
-
-  function setWidgetControlState(enabled) {
-    ui.widgetCompactToggle.disabled = !enabled;
-    ui.widgetPositionSelect.disabled = !enabled;
   }
 
   function isChatUrl(url) {
@@ -207,9 +192,6 @@
     const settingInputs = [
       ui.enabledToggle,
       ui.autoRunToggle,
-      ui.widgetEnabledToggle,
-      ui.widgetCompactToggle,
-      ui.widgetPositionSelect,
       ui.trimModeSelect,
       ui.keepLastInput,
       ui.thresholdInput,
@@ -219,9 +201,6 @@
 
     for (const input of settingInputs) {
       input.addEventListener("input", () => {
-        if (input === ui.widgetEnabledToggle) {
-          setWidgetControlState(ui.widgetEnabledToggle.checked);
-        }
         if (input === ui.keepLastInput) {
           highlightPreset(input.value);
         }

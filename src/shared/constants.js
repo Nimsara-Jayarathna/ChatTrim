@@ -14,17 +14,9 @@
     DARK: "dark"
   };
 
-  const WIDGET_POSITIONS = {
-    BOTTOM_RIGHT: "bottom-right",
-    BOTTOM_LEFT: "bottom-left"
-  };
-
   const DEFAULT_SETTINGS = {
     enabled: true,
     autoRun: true,
-    widgetEnabled: true,
-    widgetCompact: false,
-    widgetPosition: WIDGET_POSITIONS.BOTTOM_RIGHT,
     trimMode: MODES.GROUPED,
     keepLastN: 20,
     trimThreshold: 40,
@@ -45,7 +37,6 @@
     STORAGE_AREA: "sync",
     MODES,
     THEMES,
-    WIDGET_POSITIONS,
     DEFAULT_SETTINGS,
     STORAGE_KEYS: Object.keys(DEFAULT_SETTINGS),
     MESSAGE_TYPES,
@@ -62,7 +53,6 @@
     URL_POLL_MS: 1000,
     ATTR_STATE: "data-chattrim-state",
     ATTR_NODE_ID: "data-chattrim-id",
-    ATTR_WIDGET_ROOT: "data-chattrim-widget",
     ATTR_GROUP_BLOCK: "data-chattrim-group-block",
     STATE_GROUPED: "grouped-hidden",
     STATE_HIDDEN: "hidden",
@@ -73,11 +63,6 @@
     CLASS_GROUP_BLOCK_SUBTITLE: "ct-group-block__subtitle",
     CLASS_GROUP_BLOCK_META: "ct-group-block__meta",
     CLASS_GROUP_BLOCK_ACTIONS: "ct-group-block__actions",
-    CLASS_WIDGET: "ct-widget",
-    CLASS_WIDGET_COMPACT: "ct-widget--compact",
-    CLASS_WIDGET_POS_LEFT: "ct-widget--left",
-    CLASS_WIDGET_POS_RIGHT: "ct-widget--right",
-    CLASS_WIDGET_BADGE: "ct-widget__badge",
     CLASS_THEME_DARK: "ct-theme-dark",
     CLASS_THEME_LIGHT: "ct-theme-light",
     CHAT_MESSAGE_SELECTORS: [
